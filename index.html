@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FeedCheck | Product CSV audit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#162939;font:15px/1.55 system-ui,sans-serif}
+main,header{width:min(1140px,93%);margin:auto}header,section,nav,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{height:76px;border-bottom:1px solid #d5dde2}strong{font-size:21px;letter-spacing:-.8px}
+strong:before{content:"✓";background:#00694e;color:white;padding:2px 8px;border-radius:9px;margin-right:9px}
+h1{font-size:clamp(27px,4vw,40px);line-height:1.15;letter-spacing:-1.5px;margin:0 0 7px}section{margin:34px 0 25px}
+p{margin:0;color:#526477}button,select,input{background:white;color:#253747;font:inherit;font-size:14px;border:1px solid #cbd3da;padding:9px 14px;border-radius:8px}
+button{font-weight:600;cursor:pointer}button:disabled{opacity:.45;cursor:default}button:hover:enabled{border-color:#00694e}
+.primary{background:#00694e;color:#fff;border-color:#00694e}.primary:enabled:hover{background:#054835}
+:focus-visible{outline:3px solid #2280ce;outline-offset:2px}
+small,footer{font-size:13px;color:#526477}details{margin-bottom:18px}summary{cursor:pointer;font-weight:600;color:#00694e}
+textarea{display:block;margin:10px 0;width:100%;padding:12px;min-height:185px;white-space:pre;border:1px solid #b0bdc8;border-radius:8px}
+article{border:1px solid #d9e1e7;background:white;border-radius:14px;overflow:hidden;box-shadow:0 5px 14px #193e5606}
+#stats{padding:20px 22px;display:grid;gap:14px;grid-template-columns:1.3fr 1fr 1fr 1fr;align-items:center}
+b{font-size:25px;display:block;line-height:1.35}#fileName{font-weight:650;overflow-wrap:anywhere}#bar{height:7px;border-radius:4px;background:#d78019;overflow:hidden;margin-top:9px}
+#bar span{display:block;height:100%;background:#007c60}nav,footer{padding:14px 22px;border-top:1px solid #e2e8ec}
+.scroll{overflow:auto;max-height:510px}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:#f0f3f6;color:#4c5d70;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+td,th{padding:12px 19px;max-width:320px;overflow-wrap:anywhere}td{border-top:1px solid #ecf0f3}
+td:first-child,td:nth-child(2){font:13px monospace;color:#526477}td:nth-child(3){font-weight:600}
+.good{color:#00694e}.bad{color:#a24b00}td:last-child{min-width:190px;font-size:13px;font-weight:600}
+#error:not(:empty){background:#fff0e6;color:#883411;padding:15px 20px;margin-bottom:18px;border-radius:8px}
+#footnote{font-size:13px;margin:18px 0 38px}input{max-width:100%}
+@media(max-width:740px){#stats{grid-template-columns:1fr 1fr}section{margin-top:22px}nav,.actions{gap:7px}input{width:100%}td,th{padding:10px 12px}th:nth-child(3){min-width:130px}header small{font-size:11px}button{font-size:13px;padding:9px 10px}nav,footer,#stats{padding:14px}}
+</style>
+</head>
+<body>
+<header><strong>FeedCheck</strong><small>Local processing · Offline ready</small></header>
+<main>
+<section>
+  <div><h1>Product feed audit</h1><p>Catch catalog errors before you import a CSV.</p></div>
+  <div class="actions"><button id="demo">Load sample</button><button class="primary" id="pick">Open CSV</button>
+    <input type="file" accept=".csv,text/csv" hidden id="file"></div>
+</section>
+<details id="edit">
+  <summary>Paste or edit CSV</summary>
+  <p>Include sku, name, price and stock in any order. Use commas and a decimal point.</p>
+  <textarea aria-label="CSV data" spellcheck="false" id="source"></textarea>
+  <button id="check" class="primary">Check rows</button>
+</details>
+<div role="alert" id="error"></div>
+<article id="result" hidden>
+  <div id="stats" aria-live="polite">
+    <div><div id="fileName"></div><div id="bar"><span id="ratio"></span></div></div>
+    <div><small>Rows checked</small><b id="total"></b></div>
+    <div><small>Ready to import</small><b id="ready" class="good"></b></div>
+    <div><small>Needs review</small><b id="flagged" class="bad"></b></div>
+  </div>
+  <nav aria-label="Rows and downloads">
+    <div class="actions"><select aria-label="Filter by status" id="status">
+      <option value="all">All rows</option><option value="bad">Needs review</option><option value="good">Ready</option>
+    </select><input type="search" placeholder="Search SKU, name or issue" id="query" aria-label="Search rows"></div>
+    <div class="actions"><button id="report">Issue report ↓</button><button class="primary" id="clean">Clean CSV ↓</button></div>
+  </nav>
+  <div class="scroll" tabindex="0" role="region" aria-label="Product records">
+    <table><thead><tr><th>Line</th><th>SKU</th><th>Product</th><th>Price</th><th>Stock</th><th>Result</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+  </div>
+  <footer><span id="page" role="status"></span><div class="actions"><button id="prev">Previous</button><button id="next">Next</button></div></footer>
+</article>
+<p id="footnote">Downloads include every row in the chosen category, regardless of filters. A duplicate SKU puts all matching rows on hold.</p>
+</main>
+<script src="feed.js"></script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const size = 25;
+let data = [], offset = 0, version = 0;
+function draw(reset = false) {
+  if (reset) offset = 0;
+  const mode = el("status").value, search = el("query").value.trim().toLowerCase();
+  const shown = data.filter(row => {
+    const status = row.issues.length ? "bad" : "good";
+    return (mode === "all" || status === mode) &&
+      (!search || row.values.concat(row.issues).join(" ").toLowerCase().includes(search));
+  });
+  const body = el("rows");
+  body.replaceChildren();
+  for (const row of shown.slice(offset, offset + size)) {
+    const tr = body.insertRow();
+    for (const item of [row.line, ...row.values]) tr.insertCell().textContent = item || "–";
+    const cell = tr.insertCell();
+    cell.className = row.issues.length ? "bad" : "good";
+    cell.textContent = row.issues.join(" · ") || "✓ Ready";
+  }
+  el("page").textContent = shown.length ?
+    (offset + 1) + " to " + Math.min(offset + size, shown.length) + " of " + shown.length : "No matching rows";
+  el("prev").disabled = offset === 0;
+  el("next").disabled = offset + size >= shown.length;
+  document.querySelector(".scroll").scrollTop = 0;
+}
+function run(text, name) {
+  version++;
+  el("error").textContent = "";
+  el("source").value = text;
+  try {
+    data = FeedCheck.audit(text);
+  } catch (error) {
+    el("error").textContent = error.message;
+    el("result").hidden = true;
+    el("edit").open = true;
+    return;
+  }
+  const good = data.filter(row => !row.issues.length).length;
+  el("fileName").textContent = name;
+  el("total").textContent = data.length;
+  el("ready").textContent = good;
+  el("flagged").textContent = data.length - good;
+  el("ratio").style.width = (good / data.length * 100) + "%";
+  el("report").disabled = good === data.length;
+  el("clean").disabled = !good;
+  el("status").value = "all";
+  el("query").value = "";
+  el("result").hidden = false;
+  el("edit").open = false;
+  draw(true);
+}
+function download(report) {
+  const blob = new Blob(["\ufeff", FeedCheck.exportCsv(data, report)], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = report ? "issues.csv" : "clean.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+el("pick").onclick = () => el("file").click();
+el("file").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  const token = ++version;
+  el("result").hidden = true;
+  try {
+    if (file.size > 1000000) throw new Error("Choose a CSV up to 1 MB.");
+    const text = await file.text();
+    if (token === version) run(text, file.name);
+  } catch (error) {
+    if (token === version) el("error").textContent = error.message;
+  }
+};
+el("source").oninput = () => { version++; el("result").hidden = true; };
+el("check").onclick = () => run(el("source").value, "Edited CSV");
+el("demo").onclick = () => run(FeedCheck.sample, "Sample catalog");
+el("status").onchange = el("query").oninput = () => draw(true);
+el("prev").onclick = () => { offset -= size; draw(); };
+el("next").onclick = () => { offset += size; draw(); };
+el("report").onclick = () => download(true);
+el("clean").onclick = () => download(false);
+el("demo").click();
+</script>
+</body>
+</html>
